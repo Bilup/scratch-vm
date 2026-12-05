@@ -2705,6 +2705,9 @@ class Runtime extends EventEmitter {
         this.threads = [];
         this.threadMap.clear();
         this._monitorThreads.clear();
+        // tw: threads that finished last step are still queued for recycling;
+        // flush them so the pool below starts from a known state
+        this.sequencer.flushPendingReleases();
         // tw: drain the thread pool to free memory when project stops
         this.threadPool.drain();
 

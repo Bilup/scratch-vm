@@ -224,6 +224,13 @@ class Thread {
          * @type {boolean}
          */
         this._fromPool = false;
+
+        /**
+         * Whether this thread is already sitting in the ThreadPool free list.
+         * Guards against releasing the same thread twice.
+         * @type {boolean}
+         */
+        this._pooled = false;
     }
 
     /**
@@ -305,6 +312,21 @@ class Thread {
      * @param {string} blockId Block ID to push to stack.
      */
     reuseStackForNextBlock (blockId) {
+        // A thread that was retired in the middle of a frame (stack and stack frames
+        // both emptied, blockContainer left in place) can still be advanced by its
+        // caller. Upstream gets away with this because its retireThread only replaces
+        // `stack` (the `stackFrames` line is misspelled `stackFrame`), so there is
+        // always a frame left to recycle. We clear both arrays, so guard instead of
+        // throwing "Cannot read properties of undefined (reading 'reuse')".
+        if (this.stackFrames.length === 0) {
+            this.stack.length = 0;
+            return;
+        }
+        // getNextBlock returns undefined when the block is gone; the rest of the
+        // interpreter expects the null sentinel for "no next block".
+        if (typeof blockId === 'undefined') {
+            blockId = null;
+        }
         this.stack[this.stack.length - 1] = blockId;
         this.stackFrames[this.stackFrames.length - 1].reuse();
     }
@@ -445,6 +467,13 @@ class Thread {
      * where execution proceeds from one block to the next.
      */
     goToNextBlock () {
+        // Nothing left to advance: the thread was retired (e.g. an extension hat's
+        // predicate returned false, see execute.js handleReport) even though its
+        // blockContainer is still set. Runtime.startHats calls this unconditionally
+        // after execute(), so this is a regular occurrence, not a corrupted state.
+        if (this.stack.length === 0) {
+            return;
+        }
         const blocks = this.getBlocksForId(this.peekStack());
         // A thread that has been returned to the pool and reset (blockContainer
         // is null) can still be reached by a promise continuation that was

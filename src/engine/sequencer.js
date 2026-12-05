@@ -54,6 +54,19 @@ class Sequencer {
         this.runtime = runtime;
 
         this.activeThread = null;
+
+        /**
+         * Threads that finished during the previous step and are waiting to be
+         * returned to the thread pool.
+         *
+         * Recycling a thread resets it (target becomes null, updateMonitor and
+         * the glow flags are cleared), but Runtime._step still needs the
+         * finished threads *after* stepThreads() returns: script glow, run
+         * status accounting and _lastStepDoneThreads all read them. So they are
+         * only handed back at the start of the next step.
+         * @type {Array.<Thread>}
+         */
+        this._pendingReleases = [];
     }
 
     /**
@@ -73,6 +86,9 @@ class Sequencer {
      * @return {Array.<!Thread>} List of inactive threads after stepping.
      */
     stepThreads () {
+        // Return the threads that finished last step to the pool now that the
+        // runtime is done reading them (see _pendingReleases).
+        this.flushPendingReleases();
         // Work time is 75% of the thread stepping interval.
         const WORK_TIME = 0.75 * this.runtime.currentStepTime;
         // For compatibility with Scatch 2, update the millisecond clock
@@ -171,8 +187,9 @@ class Sequencer {
                         if (this.runtime.threadMap.get(thread.getId()) === thread) {
                             this.runtime.threadMap.delete(thread.getId());
                         }
-                        // tw: return completed threads to the pool
-                        this.runtime.threadPool.release(thread);
+                        // tw: return completed threads to the pool, but only after
+                        // the runtime has consumed them (see _pendingReleases)
+                        this._pendingReleases.push(thread);
                         doneThreads.push(thread);
                     }
                 }
@@ -395,6 +412,21 @@ class Sequencer {
             thread.procedures = null;
             thread.generator = null;
         }
+    }
+
+    /**
+     * Return the threads that finished during the previous step to the pool
+     * right away. Called at the start of each step, and by Runtime.stopAll so
+     * that no finished threads survive a project stop.
+     */
+    flushPendingReleases () {
+        if (this._pendingReleases.length === 0) {
+            return;
+        }
+        for (let i = 0; i < this._pendingReleases.length; i++) {
+            this.runtime.threadPool.release(this._pendingReleases[i]);
+        }
+        this._pendingReleases.length = 0;
     }
 }
 

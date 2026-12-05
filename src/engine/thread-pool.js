@@ -56,6 +56,7 @@ class ThreadPool {
         const thread = this._freeList.pop();
         if (thread) {
             this._acquired++;
+            thread._pooled = false;
             thread.topBlock = firstBlock;
             return thread;
         }
@@ -78,6 +79,12 @@ class ThreadPool {
             // Thread was not created by the pool, let GC handle it
             return;
         }
+        if (thread._pooled) {
+            // Already returned once. Releasing twice would put the same object in
+            // the free list twice, so two scripts would later run on one Thread.
+            return;
+        }
+        thread._pooled = true;
 
         // Full reset of thread state
         this._resetThread(thread);
